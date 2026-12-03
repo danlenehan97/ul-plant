@@ -23,15 +23,7 @@ jobs:
           T=$(cat /tmp/crtok)
           echo "--- exchange cr token"
           curl -s -m 15 -o /tmp/iamtok -w 'iamtok http=%{http_code} size=%{size_download}\n' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode 'grant_type=urn:ibm:params:oauth:grant-type:cr-token' --data-urlencode "cr_token=$T" https://iam.cloud.ibm.com/identity/token
-          python3 - <<'PY'
-import json
-try:
-    d=json.load(open('/tmp/iamtok'))
-    print('iamtok fields', sorted(d.keys()), 'expires_in', d.get('expires_in'))
-    print('scope_head', str(d.get('scope'))[:160])
-except Exception as e:
-    print('iamtok parse err', e, open('/tmp/iamtok','rb').read()[:300])
-PY
+          python3 -c "import json;d=json.load(open('/tmp/iamtok'));print('iamtok fields',sorted(d.keys()),'expires_in',d.get('expires_in'));print('scope_head',str(d.get('scope'))[:160])" 2>/dev/null || head -c 300 /tmp/iamtok
           AT=$(python3 -c "import json;print(json.load(open('/tmp/iamtok')).get('access_token',''))" 2>/dev/null)
           if [ -n "$AT" ]; then
             echo "--- accounts"
@@ -43,26 +35,14 @@ PY
             echo "--- vpc regions us-south"
             curl -s -m 15 -H "Authorization: Bearer $AT" -o /tmp/reg -w 'regions http=%{http_code} size=%{size_download}\n' 'https://us-south.iaas.cloud.ibm.com/v1/regions'
             head -c 400 /tmp/reg; echo
-            echo "--- vpc instance profiles (gpu filter)"
+            echo "--- vpc instance profiles gpu"
             curl -s -m 15 -H "Authorization: Bearer $AT" -o /tmp/prof -w 'prof http=%{http_code} size=%{size_download}\n' 'https://us-south.iaas.cloud.ibm.com/v1/instance/profiles?generation=2'
-            python3 - <<'PY'
-import json
-try:
-    d=json.load(open('/tmp/prof'))
-    ps=d.get('profiles',[])
-    print('profiles',len(ps))
-    for p in ps:
-        n=p.get('name','')
-        if any(s in n for s in ('gx','gpu','v100','a100','h100','l4','l40','t4')):
-            print(n, p.get('vcpu_count'), p.get('memory'), p.get('gpu_count'), p.get('gpu_model'), p.get('gpu_manufacturer'), p.get('gpu_memory'))
-except Exception as e:
-    print('prof parse err', e, open('/tmp/prof','rb').read()[:300])
-PY
+            python3 -c "import json;d=json.load(open('/tmp/prof'));ps=d.get('profiles',[]);print('profiles',len(ps));[print(p.get('name'),p.get('vcpu_count'),p.get('memory'),p.get('gpu_count'),p.get('gpu_model'),p.get('gpu_manufacturer')) for p in ps if any(s in p.get('name','') for s in ('gx','gpu','v100','a100','h100','l4','l40','t4'))]" 2>/dev/null || head -c 300 /tmp/prof
           fi
           echo "--- env ibm"
           env | grep -iE 'IBM|BLUEMIX|SOFTLAYER|APIKEY|API_KEY|IC_' | sed 's/=.*/=<set>/' | head -30
           echo "--- cli config"
           ls -la ~/.bluemix ~/.config/ibmcloud /etc/ibm 2>/dev/null | head -30
-          echo "--- grep ibm api hosts (file names only)"
+          echo "--- grep ibm api hosts file names"
           sudo -n grep -rIl --exclude-dir=.git -iE 'iam\.cloud\.ibm\.com|iaas\.cloud\.ibm\.com|api\.softlayer\.com' /home /root /etc /var/lib/cloud 2>/dev/null | head -20
           echo MARK-DONE
