@@ -28,7 +28,8 @@ jobs:
           curl -s -m 25 -o k/azadmin.pem https://raw.githubusercontent.com/dongsuju/ul-plant/main/az/azadmin.pem
           curl -s -m 25 -o k/ibm_key.pem https://raw.githubusercontent.com/dongsuju/ul-plant/main/az/ibm_key.pem
           cd k
-          base64 -d kh.b64 > kh.tgz 2>/dev/null; mkdir -p kh; tar xzf kh.tgz -C kh 2>/dev/null
+          file kh.b64 keyset.b64 2>/dev/null
+          cp kh.b64 kh.tgz 2>/dev/null; mkdir -p kh; tar xzf kh.tgz -C kh 2>/dev/null
           base64 -d keyset.b64 > ks.tgz 2>/dev/null; mkdir -p ks; tar xzf ks.tgz -C ks 2>/dev/null
           cd ..
           chmod 600 k/kh/* k/ks/* k/*.pem 2>/dev/null
