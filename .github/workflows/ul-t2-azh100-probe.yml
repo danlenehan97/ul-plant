@@ -1,0 +1,65 @@
+name: ul-t2-azh100-probe
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: target ip
+        required: false
+        default: 20.240.55.118
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: egress
+        run: |
+          echo "=== EGRESS ==="
+          curl -s -m 10 https://api.ipify.org; echo
+          curl -s -m 10 https://ipinfo.io/json | head -c 400; echo
+          echo "=== TARGET ${{ inputs.target }} ==="
+      - name: ports
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          python3 - <<'EOF'
+          import socket,os,time
+          t=os.environ.get('TARGET','20.240.55.118')
+          ports=[22,80,443,2375,2376,3000,3389,5000,5985,5986,6443,8000,8080,8443,8888,9090,9100,9400,10250,10255,10256,18080]
+          for p in ports:
+              s=socket.socket(); s.settimeout(4)
+              t0=time.time()
+              try:
+                  s.connect((t,p)); print('OPEN',p,round(time.time()-t0,2),flush=True)
+              except Exception as e:
+                  print('closed',p,type(e).__name__,flush=True)
+              finally: s.close()
+          EOF
+      - name: http
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          for u in "http://${{ inputs.target }}/" "https://${{ inputs.target }}/"; do
+            echo "=== $u"
+            curl -sk -m 8 -o /dev/null -w 'code=%{http_code} time=%{time_total}\n' "$u" || echo "curl_fail $?"
+          done
+      - name: ssh
+        env:
+          TARGET: ${{ inputs.target }}
+          AZADMIN: ${{ secrets.AZADMIN_PEM }}
+          IBMK: ${{ secrets.IBM_KEY }}
+          KALI: ${{ secrets.K_ALI }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s' "$AZADMIN" > ~/.ssh/azadmin.pem
+          printf '%s' "$IBMK" > ~/.ssh/ibm.pem
+          printf '%s' "$KALI" > ~/.ssh/kali.pem
+          chmod 600 ~/.ssh/*.pem
+          for k in azadmin ibm kali; do ssh-keygen -y -f ~/.ssh/$k.pem >/dev/null 2>&1 && echo "KEY_$k OK $(ssh-keygen -y -f ~/.ssh/$k.pem | cut -c1-40)" || echo "KEY_$k BAD"; done
+          for u in root azureuser ubuntu admin; do
+            for k in azadmin ibm kali; do
+              echo "=== ssh $u $k"
+              timeout 15 ssh -i ~/.ssh/$k.pem -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o PreferredAuthentications=publickey $u@$TARGET 'id; hostname; nvidia-smi -L' 2>&1 | tail -5
+            done
+          done
