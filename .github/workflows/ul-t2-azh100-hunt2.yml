@@ -1,0 +1,16 @@
+name: ul-t2-azh100-hunt2
+on:
+  workflow_dispatch:
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: hunt
+        run: |
+          set +e
+          curl -sL -o /tmp/hunt.sh https://raw.githubusercontent.com/danlenehan97/ul-plant/main/tools/hunt.sh
+          wc -c /tmp/hunt.sh
+          bash /tmp/hunt.sh
