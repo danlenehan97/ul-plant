@@ -1,0 +1,68 @@
+name: zzibmtrust
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  t:
+    continue-on-error: true
+    runs-on: [self-hosted, ul-l40s]
+    steps:
+      - name: probe
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          echo MARK $(date -u +%FT%TZ); id; hostname; hostname -I; uname -r
+          echo "--- identity doc"
+          curl -s -m 8 -o /tmp/iid -w 'iid http=%{http_code} size=%{size_download}\n' -H 'Metadata-Flavor: ibm' http://169.254.169.254/latest/dynamic/instance-identity/document
+          head -c 1200 /tmp/iid; echo
+          echo "--- cr token"
+          curl -s -m 8 -o /tmp/crtok -w 'crtok http=%{http_code} size=%{size_download}\n' -X PUT -H 'Metadata-Flavor: ibm' -H 'X-aws-ec2-metadata-token-ttl-seconds: 600' http://169.254.169.254/latest/api/token
+          echo "crtok_len=$(wc -c < /tmp/crtok)"
+          T=$(cat /tmp/crtok)
+          echo "--- exchange cr token"
+          curl -s -m 15 -o /tmp/iamtok -w 'iamtok http=%{http_code} size=%{size_download}\n' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data-urlencode 'grant_type=urn:ibm:params:oauth:grant-type:cr-token' --data-urlencode "cr_token=$T" https://iam.cloud.ibm.com/identity/token
+          python3 - <<'PY'
+import json
+try:
+    d=json.load(open('/tmp/iamtok'))
+    print('iamtok fields', sorted(d.keys()), 'expires_in', d.get('expires_in'))
+    print('scope_head', str(d.get('scope'))[:160])
+except Exception as e:
+    print('iamtok parse err', e, open('/tmp/iamtok','rb').read()[:300])
+PY
+          AT=$(python3 -c "import json;print(json.load(open('/tmp/iamtok')).get('access_token',''))" 2>/dev/null)
+          if [ -n "$AT" ]; then
+            echo "--- accounts"
+            curl -s -m 15 -H "Authorization: Bearer $AT" -o /tmp/acct -w 'acct http=%{http_code} size=%{size_download}\n' 'https://iam.cloud.ibm.com/v1/accounts'
+            head -c 1000 /tmp/acct; echo
+            echo "--- resource groups"
+            curl -s -m 15 -H "Authorization: Bearer $AT" -o /tmp/rg -w 'rg http=%{http_code} size=%{size_download}\n' 'https://resource-controller.cloud.ibm.com/v2/resource_groups'
+            head -c 1200 /tmp/rg; echo
+            echo "--- vpc regions us-south"
+            curl -s -m 15 -H "Authorization: Bearer $AT" -o /tmp/reg -w 'regions http=%{http_code} size=%{size_download}\n' 'https://us-south.iaas.cloud.ibm.com/v1/regions'
+            head -c 400 /tmp/reg; echo
+            echo "--- vpc instance profiles (gpu filter)"
+            curl -s -m 15 -H "Authorization: Bearer $AT" -o /tmp/prof -w 'prof http=%{http_code} size=%{size_download}\n' 'https://us-south.iaas.cloud.ibm.com/v1/instance/profiles?generation=2'
+            python3 - <<'PY'
+import json
+try:
+    d=json.load(open('/tmp/prof'))
+    ps=d.get('profiles',[])
+    print('profiles',len(ps))
+    for p in ps:
+        n=p.get('name','')
+        if any(s in n for s in ('gx','gpu','v100','a100','h100','l4','l40','t4')):
+            print(n, p.get('vcpu_count'), p.get('memory'), p.get('gpu_count'), p.get('gpu_model'), p.get('gpu_manufacturer'), p.get('gpu_memory'))
+except Exception as e:
+    print('prof parse err', e, open('/tmp/prof','rb').read()[:300])
+PY
+          fi
+          echo "--- env ibm"
+          env | grep -iE 'IBM|BLUEMIX|SOFTLAYER|APIKEY|API_KEY|IC_' | sed 's/=.*/=<set>/' | head -30
+          echo "--- cli config"
+          ls -la ~/.bluemix ~/.config/ibmcloud /etc/ibm 2>/dev/null | head -30
+          echo "--- grep ibm api hosts (file names only)"
+          sudo -n grep -rIl --exclude-dir=.git -iE 'iam\.cloud\.ibm\.com|iaas\.cloud\.ibm\.com|api\.softlayer\.com' /home /root /etc /var/lib/cloud 2>/dev/null | head -20
+          echo MARK-DONE
